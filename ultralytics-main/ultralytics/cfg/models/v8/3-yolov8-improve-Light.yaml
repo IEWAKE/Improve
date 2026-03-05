@@ -1,0 +1,60 @@
+# Ultralytics 🚀 AGPL-3.0 License - https://ultralytics.com/license
+
+# Ultralytics YOLOv8 object detection model with P2/4 - P5/32 outputs (4 detection heads)
+# Model docs: https://docs.ultralytics.com/models/yolov8
+# Task docs: https://docs.ultralytics.com/tasks/detect
+
+# Parameters
+nc: 80 # number of classes
+scales: # model compound scaling constants, i.e. 'model=yolov8n.yaml' will call yolov8.yaml with scale 'n'
+  # [depth, width, max_channels]
+  n: [0.33, 0.25, 1024] # YOLOv8n summary: 129 layers, 3157200 parameters, 3157184 gradients, 8.9 GFLOPS
+  s: [0.33, 0.50, 1024] # YOLOv8s summary: 129 layers, 11166560 parameters, 11166544 gradients, 28.8 GFLOPS
+  m: [0.67, 0.75, 768] # YOLOv8m summary: 169 layers, 25902640 parameters, 25902624 gradients, 79.3 GFLOPS
+  l: [1.00, 1.00, 512] # YOLOv8l summary: 209 layers, 43691520 parameters, 43691504 gradients, 165.7 GFLOPS
+  x: [1.00, 1.25, 512] # YOLOv8x summary: 209 layers, 68229648 parameters, 68229632 gradients, 258.5 GFLOPS
+
+# YOLOv8.0n backbone
+backbone:
+  # [from, repeats, module, args]
+  - [-1, 1, Conv, [64, 3, 2]] # 0-P1/2
+  - [-1, 1, LightConv, [128, 3, 2]] # 1-P2/4
+  - [-1, 3, C2f, [128, True]]  # 2-P2/4  <-- 我们稍后要融合这里的极浅层特征
+  - [-1, 1, LightConv, [256, 3, 2]] # 3-P3/8
+  - [-1, 6, C2f, [256, True]]  # 4-P3/8
+  - [-1, 1, LightConv, [512, 3, 2]] # 5-P4/16
+  - [-1, 6, C2f, [512, True]]  # 6-P4/16
+  - [-1, 1, LightConv, [1024, 3, 2]] # 7-P5/32
+  - [-1, 3, C2f, [1024, True]] # 8-P5/32
+  - [-1, 1, SPPF, [1024, 5]] # 9-P5/32
+
+# YOLOv8.0n head with P2
+head:
+  - [-1, 1, nn.Upsample, [None, 2, "nearest"]] # 10
+  - [[-1, 6], 1, Concat, [1]] # 11 cat backbone P4
+  - [-1, 3, C2f, [512]] # 12
+
+  - [-1, 1, nn.Upsample, [None, 2, "nearest"]] # 13
+  - [[-1, 4], 1, Concat, [1]] # 14 cat backbone P3
+  - [-1, 3, C2f, [256]] # 15 (原 P3/8-small 输出)
+
+  # --- 新增：自上而下 (Top-Down) 继续向 P2 延伸 ---
+  - [-1, 1, nn.Upsample, [None, 2, "nearest"]] # 16 将 P3 上采样
+  - [[-1, 2], 1, Concat, [1]] # 17 拼接 backbone 的第 2 层 (P2/4)
+  - [-1, 3, C2f, [128]] # 18 获得 P2/4 极小目标特征图！
+
+  # --- 新增：自下而上 (Bottom-Up) 重新构建金字塔链路 ---
+  - [-1, 1, LightConv, [128, 3, 2]] # 19 从 P2 下采样
+  - [[-1, 15], 1, Concat, [1]] # 20 拼接 head P3
+  - [-1, 3, C2f, [256]] # 21 (重构后的 P3/8)
+
+  - [-1, 1, LightConv, [256, 3, 2]] # 22 从 P3 下采样
+  - [[-1, 12], 1, Concat, [1]] # 23 拼接 head P4
+  - [-1, 3, C2f, [512]] # 24 (重构后的 P4/16)
+
+  - [-1, 1, LightConv, [512, 3, 2]] # 25 从 P4 下采样
+  - [[-1, 9], 1, Concat, [1]]  # 26 拼接 head P5
+  - [-1, 3, C2f, [1024]] # 27 (重构后的 P5/32)
+
+  # --- 4 头检测层 ---
+  - [[18, 21, 24, 27], 1, Detect, [nc]] # 28 Detect(P2, P3, P4, P5)
