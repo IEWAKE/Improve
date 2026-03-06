@@ -1,0 +1,8 @@
+path: /Users/wf24018/home/Improve/datasets/float
+train: images/train
+val: images/val
+names:
+  0: balloon
+  1: UAV
+  2: plastic bag
+  3: kite
